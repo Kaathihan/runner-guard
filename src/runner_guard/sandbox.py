@@ -94,7 +94,14 @@ def _count_descendants(root_pid: int) -> int:
 
 
 def _terminate_process_group(pid: int) -> None:
-    """Best-effort termination of a process group."""
+    """Best-effort termination of a process group (POSIX and Windows)."""
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            capture_output=True,
+            check=False,
+        )
+        return
     try:
         os.killpg(pid, signal.SIGTERM)
     except OSError:

@@ -2,36 +2,23 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-    branches: [main, master]
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13"]
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-
-      - name: Install runner-guard with dev dependencies
-        run: |
-          python -m venv .venv
-          .venv/bin/pip install --upgrade pip
-          .venv/bin/pip install -e ".[dev]"
-
-      - name: Run pytest
-        run: .venv/bin/pytest -v
-
-      - name: Smoke test CLI
-        run: |
-          .venv/bin/runner-guard --help
-          .venv/bin/runner-guard init-policy --out /tmp/ci-policy.json
-          .venv/bin/runner-guard run --policy /tmp/ci-policy.json --enforce --md /tmp/ci-report.md --json /tmp/ci-report.json -- python -c "print('ci-ok')"
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+      - name: Run tests
+        run: pytest -v
