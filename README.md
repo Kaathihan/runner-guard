@@ -1,6 +1,15 @@
 # runner-guard
 
+[![CI](https://github.com/Kaathihan/runner-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/Kaathihan/runner-guard/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/Kaathihan/runner-guard/actions/workflows/codeql.yml/badge.svg)](https://github.com/Kaathihan/runner-guard/actions/workflows/codeql.yml)
+
 **CI/CD Build-Step Egress & Supply-Chain Sandbox Monitor**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/hero-light.svg">
+  <img alt="runner-guard sandbox preview" src="assets/hero-dark.svg" width="880">
+</picture>
 
 `runner-guard` wraps untrusted or third-party CI/CD build, test, and package-install commands in a zero-dependency Python sandbox that:
 
@@ -131,6 +140,23 @@ runner-guard run \
   }
 }
 ```
+
+## Field Use Cases
+
+### 1. Blocking Malicious `postinstall` / `setup.py` Exfiltration in CI
+- **Scenario**: Installing third-party npm or PyPI packages in a CI runner that holds `AWS_SECRET_ACCESS_KEY` or `GITHUB_TOKEN` in the environment.
+- **Command**: `runner-guard run --policy policy.json --enforce --md report.md -- pip install -r requirements.txt`
+- **Outcome**: Scrubs secret env vars before execution, routes outbound traffic through the ephemeral local proxy, and blocks any `CONNECT` to unapproved domains with `403 Forbidden`.
+
+### 2. Detecting Rogue Filesystem Drops & Credential Harvesting in Build Scripts
+- **Scenario**: A third-party Makefile or test suite runs on a developer workstation or self-hosted runner with `~/.ssh`, `~/.aws`, or `*.pem` files present.
+- **Command**: `runner-guard run --policy policy.json --enforce --json audit.json -- make test`
+- **Outcome**: Captures pre/post filesystem snapshots to flag any newly dropped executables or hidden scripts and verifies sensitive credential paths remained untouched.
+
+### 3. Dry-Run Egress Discovery for Legacy CI Pipelines
+- **Scenario**: DevSecOps wants to build a strict domain allowlist for a complex build pipeline without breaking existing developer workflows on day one.
+- **Command**: `runner-guard run --policy policy.json --audit-only --md egress-audit.md -- pytest`
+- **Outcome**: Logs every outbound domain, port, and child-process count to `egress-audit.md` without failing the job, providing an exact allowlist baseline before switching to `--enforce`.
 
 ## Development & Testing
 
