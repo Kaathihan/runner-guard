@@ -3,7 +3,7 @@
 [![CI](https://github.com/Kaathihan/runner-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/Kaathihan/runner-guard/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Kaathihan/runner-guard/actions/workflows/codeql.yml/badge.svg)](https://github.com/Kaathihan/runner-guard/actions/workflows/codeql.yml)
 
-**CI/CD Build-Step Egress & Supply-Chain Sandbox Monitor**
+CI/CD build-step egress proxy, env scrubber, and filesystem monitor. Python 3.11+, zero runtime dependencies.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
@@ -11,15 +11,9 @@
   <img alt="runner-guard sandbox preview" src="assets/hero-dark.svg" width="880">
 </picture>
 
-`runner-guard` wraps untrusted or third-party CI/CD build, test, and package-install commands in a zero-dependency Python sandbox that:
+`runner-guard` wraps untrusted build, test, or install commands in a subprocess sandbox. It scrubs secret env vars (`*SECRET*`, `*TOKEN*`, `*KEY*`, `AWS_*`, etc.) unless allowlisted, routes outbound HTTP and HTTPS `CONNECT` traffic through an ephemeral local proxy (`127.0.0.1:<port>` via `HTTP_PROXY`/`HTTPS_PROXY`), snapshots pre/post filesystem state around sensitive paths (`~/.ssh`, `~/.aws`, `*.pem`) and dropped executables, enforces `max_duration_seconds` and `max_child_processes`, and writes Markdown and JSON reports.
 
-- **Scrubs sensitive environment variables** (`AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `*_TOKEN`, `*_SECRET*`, etc.) unless explicitly allowlisted.
-- **Intercepts outbound HTTP & HTTPS (`CONNECT`) traffic in real time** via an ephemeral local proxy (`127.0.0.1:<port>`) injected through `HTTP_PROXY` / `HTTPS_PROXY`, logging every request and blocking disallowed domains/ports in `--enforce` mode.
-- **Monitors sensitive filesystem paths & workspace drops** (`~/.ssh`, `~/.aws`, `*.pem`, rogue executables/hidden scripts) via pre/post execution snapshots.
-- **Enforces execution limits** (`max_duration_seconds`, `max_child_processes`).
-- **Generates Markdown & JSON supply-chain audit reports** suitable for CI job summaries and compliance artifacts.
-
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
@@ -38,144 +32,50 @@ flowchart LR
     EnvScrub --> Report
 ```
 
-## Installation
-
-Requires **Python 3.11+** with **zero runtime dependencies**.
+## Install
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
-## Quick Start
+## Usage
 
-1. **Generate a declarative policy:**
+Generate a default `policy.json` (covers `egress`, `secrets`, and `limits`):
 
 ```bash
-runner-guard init-policy --out policy.json
+.venv/bin/runner-guard init-policy --out policy.json
 ```
 
-2. **Run a build command in enforce mode:**
+Run a build command in `--enforce` mode (blocks disallowed domains with `403`) or `--audit-only` mode (logs violations without failing the build):
 
 ```bash
-runner-guard run \
+.venv/bin/runner-guard run \
   --policy policy.json \
   --enforce \
   --md report.md \
   --json report.json \
   -- pip install -r requirements.txt
-```
 
-3. **Run in audit-only mode (log violations without failing the build):**
-
-```bash
-runner-guard run \
+.venv/bin/runner-guard run \
   --policy policy.json \
   --audit-only \
   --md report.md \
   -- pytest
 ```
 
-## Policy Schema (`policy.json`)
+## Examples
 
-```json
-{
-  "version": "1.0",
-  "mode": "enforce",
-  "egress": {
-    "enabled": true,
-    "allowed_domains": [
-      "pypi.org",
-      "*.pypi.org",
-      "files.pythonhosted.org",
-      "registry.npmjs.org",
-      "github.com",
-      "*.github.com"
-    ],
-    "allowed_ports": [80, 443],
-    "blocked_domains": []
-  },
-  "secrets": {
-    "scrub_env_patterns": [
-      "*SECRET*",
-      "*TOKEN*",
-      "*KEY*",
-      "*PASSWORD*",
-      "*CREDENTIAL*",
-      "AWS_*",
-      "NPM_TOKEN",
-      "PYPI_TOKEN",
-      "DOCKER_*"
-    ],
-    "allow_env_vars": [
-      "PATH",
-      "HOME",
-      "USER",
-      "SHELL",
-      "TERM",
-      "LANG",
-      "LC_*",
-      "CI",
-      "TMPDIR",
-      "TEMP",
-      "TMP",
-      "PYTHONPATH",
-      "VIRTUAL_ENV"
-    ],
-    "blocked_paths": [
-      "~/.ssh",
-      "~/.aws",
-      "~/.gnupg",
-      "~/.kube",
-      "~/.npmrc",
-      "~/.pypirc",
-      "*.pem",
-      "*.key",
-      "*.p12"
-    ]
-  },
-  "limits": {
-    "max_duration_seconds": 300.0,
-    "max_child_processes": 64
-  }
-}
-```
+Run [`examples/demo.sh`](examples/demo.sh) (or [`examples/demo.ps1`](examples/demo.ps1) on Windows). See [`examples/sample-audit-report.md`](examples/sample-audit-report.md) for sample output.
 
-## Field Use Cases
-
-### 1. Blocking Malicious `postinstall` / `setup.py` Exfiltration in CI
-- **Scenario**: Installing third-party npm or PyPI packages in a CI runner that holds `AWS_SECRET_ACCESS_KEY` or `GITHUB_TOKEN` in the environment.
-- **Command**: `runner-guard run --policy policy.json --enforce --md report.md -- pip install -r requirements.txt`
-- **Outcome**: Scrubs secret env vars before execution, routes outbound traffic through the ephemeral local proxy, and blocks any `CONNECT` to unapproved domains with `403 Forbidden`.
-
-### 2. Detecting Rogue Filesystem Drops & Credential Harvesting in Build Scripts
-- **Scenario**: A third-party Makefile or test suite runs on a developer workstation or self-hosted runner with `~/.ssh`, `~/.aws`, or `*.pem` files present.
-- **Command**: `runner-guard run --policy policy.json --enforce --json audit.json -- make test`
-- **Outcome**: Captures pre/post filesystem snapshots to flag any newly dropped executables or hidden scripts and verifies sensitive credential paths remained untouched.
-
-### 3. Dry-Run Egress Discovery for Legacy CI Pipelines
-- **Scenario**: DevSecOps wants to build a strict domain allowlist for a complex build pipeline without breaking existing developer workflows on day one.
-- **Command**: `runner-guard run --policy policy.json --audit-only --md egress-audit.md -- pytest`
-- **Outcome**: Logs every outbound domain, port, and child-process count to `egress-audit.md` without failing the job, providing an exact allowlist baseline before switching to `--enforce`.
-
-## Runnable Examples
-
-Self-contained demo scripts and sample outputs are available in [`examples/`](examples/):
-
-- [`examples/demo.sh`](examples/demo.sh) — macOS/Linux bash script that initializes a default policy and runs a sandboxed Python command in a temporary directory.
-- [`examples/demo.ps1`](examples/demo.ps1) — Windows PowerShell equivalent.
-- [`examples/sample-audit-report.md`](examples/sample-audit-report.md) — Sample supply-chain audit report generated by `runner-guard run`.
+## Tests
 
 ```bash
-./examples/demo.sh
+.venv/bin/pytest -q
 ```
 
-## Development & Testing
-
-```bash
-.venv/bin/pytest -v
-```
+14 tests covering env scrubbing, HTTP/CONNECT egress enforcement, filesystem snapshots, process limits, and reporting.
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) for the threat model, security controls, known limits, and private vulnerability reporting.
+See [SECURITY.md](SECURITY.md) for the threat model, controls, known limits, and vulnerability reporting.
